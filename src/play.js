@@ -1,18 +1,27 @@
 document.addEventListener('DOMContentLoaded', () => {
     // 1. CARGA DE DATOS INICIAL
     const rawData = sessionStorage.getItem('mrquizzer_data');
-    if (!rawData) { window.location.href = 'settings.html'; return; }
+    if (!rawData) { window.location.href = 'test_settings.html'; return; }
 
     let quizData = JSON.parse(rawData);
     const questions = quizData.questions || [];
     
-    // State Persistence
     let currentIndex = parseInt(localStorage.getItem('mq_current_idx')) || 0;
     let score = parseInt(localStorage.getItem('mq_score')) || 0;
+    
+    // Timer / Countdown State
+    const settings = quizData.metadata || {};
+    const timerMode = settings.timer_mode || 'stopwatch';
+    const countdownLimit = settings.countdown_limit || 10; // in minutes
+    
     let secondsElapsed = parseInt(localStorage.getItem('mq_timer')) || 0;
+    let secondsRemaining = parseInt(localStorage.getItem('mq_timer_remaining'));
+    if (isNaN(secondsRemaining)) secondsRemaining = (countdownLimit * 60);
+
     let userAnswers = JSON.parse(localStorage.getItem('mq_user_answers')) || []; 
     let isAnswered = false;
     let timerInterval;
+    let distractionCount = parseInt(localStorage.getItem('mq_distractions')) || 0;
 
     const questionArea = document.getElementById('question-area');
     const explanationArea = document.getElementById('explanation-area');
@@ -22,6 +31,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const quizSetup = document.getElementById('quiz-setup');
     const timerDisplay = document.getElementById('timer-display');
     const reviewContainer = document.getElementById('review-container');
+
+    // Modals
+    const countdownModal = document.getElementById('countdown-modal');
+    const distractionModal = document.getElementById('distraction-modal');
+    const distractionMsg = document.getElementById('distraction-msg');
+    const btnCountdownAccept = document.getElementById('btn-countdown-accept');
+    const btnDistractionContinue = document.getElementById('btn-distraction-continue');
 
     // --- FUNCIONES CORE ---
 
@@ -35,14 +51,17 @@ document.addEventListener('DOMContentLoaded', () => {
         localStorage.setItem('mq_current_idx', currentIndex);
         localStorage.setItem('mq_score', score);
         localStorage.setItem('mq_timer', secondsElapsed);
+        localStorage.setItem('mq_timer_remaining', secondsRemaining);
         localStorage.setItem('mq_user_answers', JSON.stringify(userAnswers));
+        localStorage.setItem('mq_distractions', distractionCount);
     }
 
     window.clearProgressAndReload = () => {
-        localStorage.removeItem('mq_current_idx');
-        localStorage.removeItem('mq_score');
-        localStorage.removeItem('mq_timer');
-        localStorage.removeItem('mq_user_answers');
+        Object.keys(localStorage).forEach(key => {
+            if (key.startsWith('mq_')) {
+                localStorage.removeItem(key);
+            }
+        });
         location.reload();
     };
 
@@ -51,13 +70,76 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     function startTimer() {
+        if (timerInterval) clearInterval(timerInterval);
+        
         timerInterval = setInterval(() => {
-            secondsElapsed++;
-            const mins = Math.floor(secondsElapsed / 60);
-            const secs = secondsElapsed % 60;
-            if (timerDisplay) timerDisplay.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            if (timerMode === 'countdown') {
+                if (secondsRemaining > 0) {
+                    secondsRemaining--;
+                    updateTimerDisplay(secondsRemaining);
+                    if (secondsRemaining < 60) {
+                        if (timerDisplay) timerDisplay.style.color = '#dc3545';
+                    }
+                } else {
+                    clearInterval(timerInterval);
+                    showTimeUp();
+                }
+            } else {
+                secondsElapsed++;
+                updateTimerDisplay(secondsElapsed);
+            }
+            saveProgress();
         }, 1000);
     }
+
+    function updateTimerDisplay(totalSecs) {
+        if (!timerDisplay) return;
+        const mins = Math.floor(totalSecs / 60);
+        const secs = totalSecs % 60;
+        timerDisplay.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    }
+
+    // Initial Display
+    updateTimerDisplay(timerMode === 'countdown' ? secondsRemaining : secondsElapsed);
+
+    function showTimeUp() {
+        if (countdownModal) {
+            countdownModal.style.display = 'flex';
+        } else {
+            alert("Time's up!");
+            showResults();
+        }
+    }
+
+    btnCountdownAccept?.addEventListener('click', () => {
+        countdownModal.style.display = 'none';
+        showResults();
+    });
+
+    // --- DISTRACTION MODE ---
+    if (settings.distraction_mode) {
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                if (!isAnswered && currentIndex < questions.length) {
+                    distractionCount++;
+                    saveProgress();
+                }
+            } else {
+                // User returned
+                if (!resultsScreen.classList.contains('hidden')) return; // Already finished
+                if (distractionModal && distractionCount > 0) {
+                    distractionMsg.textContent = `During the test you already got distracted ${distractionCount} times.`;
+                    distractionModal.style.display = 'flex';
+                    if (timerInterval) clearInterval(timerInterval); // Pause timer
+                }
+            }
+        });
+    }
+
+    btnDistractionContinue?.addEventListener('click', () => {
+        distractionModal.style.display = 'none';
+        startTimer(); // Resume timer
+    });
 
     // --- LÓGICA DE PREGUNTAS ---
 
@@ -127,22 +209,32 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!val) return;
         isAnswered = true;
         const q = questions[currentIndex];
-        const correctStrings = Array.isArray(q.correct_answers) 
-            ? q.correct_answers.map(a => a.toString().toLowerCase()) 
-            : [q.correct_answers.toString().toLowerCase()];
-
-        const isCorrect = correctStrings.includes(val.toLowerCase());
+        const normalizedInput = normalizeString(val);
+        const correctAnswers = Array.isArray(q.correct_answers) ? q.correct_answers : [q.correct_answers];
+        
+        const isCorrect = correctAnswers.some(ans => normalizeString(ans.toString()) === normalizedInput);
         userAnswers[currentIndex] = { type: 'text', choice: val, correct: isCorrect };
 
         input.disabled = true;
         if (isCorrect) {
             score++;
             input.style.backgroundColor = "#d4edda";
+            input.style.borderColor = "#28a745";
         } else {
             input.style.backgroundColor = "#f8d7da";
-            questionArea.insertAdjacentHTML('beforeend', `<p style="color:#dc3545; font-weight:bold; margin-top:10px;">Correct Answer: ${q.correct_answers[0]}</p>`);
+            input.style.borderColor = "#dc3545";
+            const correctText = Array.isArray(q.correct_answers) ? q.correct_answers[0] : q.correct_answers;
+            questionArea.insertAdjacentHTML('beforeend', `<p style="color:#dc3545; font-weight:bold; margin-top:10px;">Correct Answer: ${correctText}</p>`);
         }
         finishStep(q);
+    }
+
+    function normalizeString(str) {
+        return str.toLowerCase()
+            .normalize("NFD").replace(/[\u0300-\u036f]/g, "") // Remove accents
+            .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()]/g, "") // Remove punctuation
+            .replace(/\s+/g, ' ') // Normalize spaces
+            .trim();
     }
 
     function handleSkip() {
@@ -174,7 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- RESULTADOS Y REVISIÓN ---
 
     function showResults() {
-        clearInterval(timerInterval);
+        if (timerInterval) clearInterval(timerInterval);
         if(quizSetup) quizSetup.style.display = 'none';
         resultsScreen.classList.remove('hidden');
         const finalPercent = Math.round((score / questions.length) * 100);
@@ -186,7 +278,22 @@ document.addEventListener('DOMContentLoaded', () => {
         else scoreCircle.style.color = scoreCircle.style.borderColor = "#dc3545";
 
         document.getElementById('result-text').textContent = `Score: ${score} out of ${questions.length}`;
-        document.getElementById('time-result').textContent = `Total Time: ${timerDisplay.textContent}`;
+        
+        if (timerMode === 'countdown') {
+            const totalSecs = (countdownLimit * 60) - secondsRemaining;
+            const mins = Math.floor(totalSecs / 60);
+            const secs = totalSecs % 60;
+            document.getElementById('time-result').textContent = `Total Time Used: ${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        } else {
+            const mins = Math.floor(secondsElapsed / 60);
+            const secs = secondsElapsed % 60;
+            document.getElementById('time-result').textContent = `Total Time: ${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        }
+
+        if (distractionCount > 0) {
+            document.getElementById('time-result').insertAdjacentHTML('beforeend', `<br><span style="color:#666; font-size:0.8rem;">Distractions detected: ${distractionCount} 🚫</span>`);
+        }
+
         if (finalPercent === 100 && typeof confetti === 'function') confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
         buildReview();
     }
@@ -232,17 +339,56 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     window.shareResults = (platform) => {
-        const text = `I scored ${document.getElementById('score-display').textContent} on MrQuizzer! 🧠\nTry it: https://mrquizzer.piscinadeentropia.es`;
+        const scoreText = document.getElementById('score-display').textContent;
+        const text = `I just scored ${scoreText} on MrQuizzer! 🚀 The best way to learn with AI. 🧠\nTry it yourself: https://mrquizzer.piscinadeentropia.es`;
         const urls = {
             whatsapp: `https://wa.me/?text=${encodeURIComponent(text)}`,
-            twitter: `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`
+            twitter: `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`,
+            linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent('https://mrquizzer.piscinadeentropia.es')}&summary=${encodeURIComponent(text)}`,
+            facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent('https://mrquizzer.piscinadeentropia.es')}&quote=${encodeURIComponent(text)}`
         };
         window.open(urls[platform], '_blank');
     };
 
+    window.downloadResults = () => {
+        let content = `MrQuizzer Results\n================\n\n`;
+        content += `Score: ${score} / ${questions.length} (${Math.round((score/questions.length)*100)}%)\n`;
+        content += `Time: ${document.getElementById('time-result').innerText.split('\n')[0]}\n`;
+        if (distractionCount > 0) content += `Distractions: ${distractionCount}\n`;
+        content += `\nReview:\n-------\n\n`;
+
+        questions.forEach((q, i) => {
+            const ans = userAnswers[i] || { type: 'skip', choice: null, correct: false };
+            content += `${i + 1}. ${q.question || q.text}\n`;
+            content += `   Your Answer: ${ans.choice || (ans.type === 'skip' ? 'Skipped' : 'N/A')}\n`;
+            content += `   Correct: ${Array.isArray(q.correct_answers) ? q.correct_answers.join(' / ') : q.correct_answers}\n`;
+            if (q.explanation) content += `   Explanation: ${q.explanation}\n`;
+            content += `\n`;
+        });
+
+        const blob = new Blob([content], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `mrquizzer_results_${new Date().toISOString().slice(0,10)}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    };
+
     window.copyToClipboard = () => {
-        navigator.clipboard.writeText(`MrQuizzer Score: ${document.getElementById('score-display').textContent}`);
+        const scoreText = document.getElementById('score-display').textContent;
+        navigator.clipboard.writeText(`MrQuizzer Score: ${scoreText} 🧠`);
         alert("Score copied!");
+    };
+
+    window.copyQuizJson = () => {
+        const data = sessionStorage.getItem('mrquizzer_data');
+        if (data) {
+            navigator.clipboard.writeText(data);
+            alert("Quiz JSON copied to clipboard!");
+        }
     };
 
     window.copyTestLink = () => {
@@ -266,9 +412,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const prompt = window.copyRegeneratePrompt();
         const encodedPrompt = encodeURIComponent(prompt);
         
-        // Si el prompt es muy largo, usamos la URL base para evitar error 414
-        const baseUrl = ai === 'chatgpt' ? "https://chat.openai.com/" : "https://www.perplexity.ai/";
-        const fullUrl = ai === 'chatgpt' ? `https://chat.openai.com/?q=${encodedPrompt}` : `https://www.perplexity.ai/?q=${encodedPrompt}`;
+        const baseUrl = ai === 'chatgpt' ? "https://chatgpt.com/" : "https://www.perplexity.ai/";
+        const fullUrl = ai === 'chatgpt' ? `https://chatgpt.com/?q=${encodedPrompt}` : `https://chatgpt.com/?q=${encodedPrompt}`;
 
         if (encodedPrompt.length > 1800) {
             alert("Source text is too large for the link. Prompt has been copied, just paste it (Ctrl+V) in the AI chat.");
@@ -279,13 +424,42 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     document.getElementById('btn-load-new')?.addEventListener('click', () => {
+        const val = document.getElementById('json-input-new').value.trim();
+        if (!val) return;
+        
         try {
-            const newData = JSON.parse(document.getElementById('json-input-new').value);
-            if (newData.questions) {
+            let cleanVal = val;
+            if (!val.startsWith('{')) {
+                try {
+                    // Limpiar posibles bloques de markdown del AI, comillas y espacios
+                    let base64Match = val.replace(/```[a-z]*\n?/g, '').replace(/```/g, '').trim();
+                    base64Match = base64Match.replace(/^"+|"+$/g, '');
+                    base64Match = base64Match.replace(/[^A-Za-z0-9+/=]/g, '');
+                    
+                    try {
+                        const binary = atob(base64Match);
+                        const bytes = new Uint8Array(binary.length);
+                        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                        cleanVal = new TextDecoder().decode(bytes);
+                    } catch (e2) {
+                        cleanVal = atob(base64Match);
+                    }
+                } catch (e) {
+                    const jsonMatch = val.match(/\{[\s\S]*\}/);
+                    if (jsonMatch) cleanVal = jsonMatch[0];
+                }
+            }
+
+            const newData = JSON.parse(cleanVal);
+            if (newData.questions && Array.isArray(newData.questions)) {
                 sessionStorage.setItem('mrquizzer_data', JSON.stringify(newData));
                 window.clearProgressAndReload();
+            } else {
+                alert("Invalid JSON: Missing 'questions' array.");
             }
-        } catch (e) { alert("Invalid JSON"); }
+        } catch (e) { 
+            alert("Invalid Base64/JSON: " + e.message); 
+        }
     });
 
     startTimer();

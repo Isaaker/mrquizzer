@@ -147,9 +147,11 @@
                     sessionStorage.setItem('mrquizzer_data', JSON.stringify(quizData));
                     
                     // Clear progress
-                    localStorage.removeItem('mq_current_idx');
-                    localStorage.removeItem('mq_score');
-                    localStorage.removeItem('mq_timer');
+                    Object.keys(localStorage).forEach(key => {
+                        if (key.startsWith('mq_')) {
+                            localStorage.removeItem(key);
+                        }
+                    });
 
                     // Success Redirect
                     statusTitle.textContent = "Quiz Loaded!";
