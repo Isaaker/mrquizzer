@@ -12,18 +12,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const loadingText = document.getElementById('loading-text');
 
     // --- 1. MODAL & TOS CACHE LOGIC ---
-    
-    // Función para verificar si ya se aceptaron los términos anteriormente
     const checkTOSStatus = () => {
         const tosAccepted = localStorage.getItem('mrquizzer_tos_accepted');
-        
         if (tosAccepted === 'true') {
-            // Si ya está aceptado, ocultar modal y mostrar app inmediatamente
             if (modal) modal.style.display = 'none';
             if (mainApp) mainApp.classList.remove('hidden');
             loadCachedSettings();
         } else {
-            // Si no, asegurar que el modal sea visible
             if (modal) {
                 modal.style.display = 'flex';
                 modal.style.opacity = '1';
@@ -35,10 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnAccept) {
         btnAccept.addEventListener('click', () => {
             if (!modal) return;
-            
-            // Guardar aceptación en localStorage
             localStorage.setItem('mrquizzer_tos_accepted', 'true');
-            
             modal.style.opacity = '0';
             setTimeout(() => {
                 modal.style.display = 'none';
@@ -52,17 +44,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnDecline) {
         btnDecline.addEventListener('click', () => {
             alert('You must accept the TOS to use MrQuizzer.');
-            localStorage.removeItem('mrquizzer_tos_accepted'); // Asegurar limpieza
+            localStorage.removeItem('mrquizzer_tos_accepted');
             window.location.href = 'index.html';
         });
     }
 
-    // Ejecutar la verificación al cargar
     checkTOSStatus();
 
     // --- 2. FILE & URL HANDLERS ---
-    
-    // --- PDF Handler ---
     const btnAttachFile = document.getElementById('btn-attach-file');
     if (btnAttachFile) {
         btnAttachFile.addEventListener('click', () => fileInput.click());
@@ -71,32 +60,27 @@ document.addEventListener('DOMContentLoaded', () => {
     fileInput.addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if (!file) return;
-
         if (file.type !== 'application/pdf') {
             alert('Please select a PDF file.');
             fileInput.value = '';
             return;
         }
-
         if (typeof pdfjsLib === 'undefined') {
-            alert('Error: PDF.js library is not loaded. Please check your HTML include.');
+            alert('Error: PDF.js library is not loaded.');
             return;
         }
 
         showLoading(true, 'Reading PDF...');
-
         try {
             const arrayBuffer = await file.arrayBuffer();
             const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             let fullText = '';
-
             for (let i = 1; i <= pdf.numPages; i++) {
                 const page = await pdf.getPage(i);
                 const textContent = await page.getTextContent();
                 const pageText = textContent.items.map(item => item.str).join(' ');
                 fullText += pageText + '\n';
             }
-
             sourceText.value = fullText;
             saveCache();
             alert('PDF loaded successfully.');
@@ -109,48 +93,27 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // --- Attach Link Handler ---
     const btnAttachLink = document.getElementById('btn-attach-link');
     if (btnAttachLink) {
         btnAttachLink.addEventListener('click', async () => {
             let url = prompt("Enter the URL (Web):");
             if (!url) return;
-
-            if (!url.startsWith('http://') && !url.startsWith('https://')) {
-                url = 'https://' + url;
-            }
+            if (!url.startsWith('http://') && !url.startsWith('https://')) url = 'https://' + url;
 
             showLoading(true, 'Fetching URL content...');
-
             try {
                 const proxyUrl = 'https://api.allorigins.win/get?url=' + encodeURIComponent(url);
                 const res = await fetch(proxyUrl);
-                if (!res.ok) throw new Error('Proxy returned HTTP ' + res.status);
-                
                 const data = await res.json();
-                if (!data.contents) throw new Error('No content returned from proxy.');
-
-                const rawHtml = data.contents;
                 const parser = new DOMParser();
-                const doc = parser.parseFromString(rawHtml, 'text/html');
-
-                const elementsToRemove = doc.querySelectorAll('script, style, noscript, iframe, svg, nav, footer, header, form, button, aside');
-                elementsToRemove.forEach(el => el.remove());
-
-                let textOnly = doc.body.textContent || "";
-                textOnly = textOnly.replace(/\s+/g, ' ').trim();
-
-                if (textOnly.length < 50) throw new Error('Could not extract enough readable text.');
-
-                const maxChars = 200000;
-                const finalText = textOnly.length > maxChars ? textOnly.slice(0, maxChars) + '\n\n[Truncated]' : textOnly;
-
-                sourceText.value = `Content extracted from: ${url}\n\n` + finalText;
+                const doc = parser.parseFromString(data.contents, 'text/html');
+                doc.querySelectorAll('script, style, noscript, iframe, svg, nav, footer, header').forEach(el => el.remove());
+                let textOnly = (doc.body.textContent || "").replace(/\s+/g, ' ').trim();
+                if (textOnly.length < 50) throw new Error('Too little text extracted.');
+                sourceText.value = `Content extracted from: ${url}\n\n` + textOnly.slice(0, 200000);
                 saveCache();
                 alert('Link processed successfully.');
-
             } catch (err) {
-                console.error('Link fetch error:', err);
                 alert('Error fetching link: ' + err.message);
             } finally {
                 showLoading(false);
@@ -176,92 +139,80 @@ document.addEventListener('DOMContentLoaded', () => {
             tricky_questions: document.getElementById('set-tricky')?.value === 'Yes',
             attach_additional_documents: document.getElementById('set-attach-docs')?.value === 'Yes',
             allow_ai_own_content: document.getElementById('set-allow-own')?.value === 'Yes',
-            mcq_options: 4,
-            allow_multiple_correct: false,
-            restrict_to_text: true
+            timer_mode: document.getElementById('set-timer-mode')?.value || 'stopwatch',
+            countdown_limit: parseInt(document.getElementById('set-countdown-limit')?.value || '10', 10),
+            distraction_mode: !!document.getElementById('set-distraction-mode')?.checked
         };
+    }
+
+    const timerModeSelect = document.getElementById('set-timer-mode');
+    const countdownLimitGroup = document.getElementById('countdown-limit-group');
+    if (timerModeSelect && countdownLimitGroup) {
+        const updateCountdownUI = () => {
+            if (timerModeSelect.value === 'countdown') {
+                countdownLimitGroup.classList.remove('hidden');
+            } else {
+                countdownLimitGroup.classList.add('hidden');
+            }
+        };
+        timerModeSelect.addEventListener('change', updateCountdownUI);
+        updateCountdownUI();
     }
 
     function generateFinalPrompt(text, settings) {
         return `
-Prompt:
-"You are an AI specialised in generating questions based on the preferences sent in the ‘settings’ and on content. You must always pay attention to the preferences received, and you should only send a JSON as a response.
-INPUT DATA:
+Create a quiz based on this content:
+"${text}"
+
+RULES:
+1. Number of questions: ${settings.number_of_questions}
+2. Difficulty: ${settings.difficulty}
+3. Types: ${settings.question_types.join(', ')}
+4. Language: ${settings.language || 'en'}
+5. Include Explanations: ${settings.include_explanations ? 'Yes' : 'No'}
+6. Tricky Questions: ${settings.tricky_questions ? 'Yes' : 'No'}
+7. Allow AI's own knowledge: ${settings.allow_ai_own_content ? 'Yes' : 'STRICTLY restrict to the provided text'}
+8. FORMAT (CRITICAL): 
+   - Return a JSON object with a single "questions" array.
+   - For "correct_answers" AND "explanation", you MUST use Base64 encoding.
+   - ALL other fields (question, options) must be PLAIN TEXT.
+   - Do not include explanations if explanations are not required in the rules, just ommit the explanation part from the JSON.
+
+EXAMPLE JSON STRUCTURE:
 {
-  "text": ${JSON.stringify(text)},
-  "settings": ${JSON.stringify(settings)}
-}
-
-If attach_additional_documents flag is Yes, expect more files from user in the chat. If not additional files included by user, ask for them before starting the question generation.
-
-Generation rules:
-Generate exactly 'number_of_questions' questions. If the text lacks sufficient explicit facts, create inference questions consistent with the specified 'difficulty'.
-For each question produce an object with these fields:
-id: integer (1..N)
-type: one of 'mcq','true_false','short_answer','fill_blank'
-question: string (phrased in the specified language)
-options: array of strings (only for 'mcq' or 'true_false'; for 'true_false' use ['True','False'] or ['Verdadero','Falso'] based on language)
-correct_answers: array of indices (integers, 0-based, pointing to 'options') for 'mcq'/'true_false'; for 'short_answer' and 'fill_blank' provide an array of one or more correct answer strings
-explanation: string (only if include_explanations=true; brief, 1–2 sentences)
-
-Final JSON structure to return:
-{
-"metadata": {
-"language": "...",
-"difficulty": "...",
-"number_of_questions": N,
-"generated_at": "YYYY-MM-DDTHH:MM:SSZ"
-},
-"questions": [ ... array of question objects ... ]
-}
-
-Output requirements:
-The AI must OUTPUT ONLY the JSON (no extra text, no explanations).
-Use valid double quotes and strict JSON format."
-If the answer contains formulas or mathematical expresions, use LaTeX for answer.
-
-Questions should be in selected language, JSON strucutre MUST BE in english, do not change array language only the text of the question can be in another language, everithing else in ENGLISH.
-`;
+  "questions": [
+    {
+      "id": 1,
+      "type": "mcq",
+      "question": "Plain text question?",
+      "options": ["A", "B", "C"],
+      "correct_answers": "MA==",
+      "explanation": "UGxhaW4gdGV4dCBleHBsYW5hdGlvbiBoZXJlLg=="
     }
+  ]
+}
+
+OUTPUT: Return ONLY the JSON. No markdown, no extra text.
+"`;
+    }
+
 
     window.copyPrompt = () => {
         const text = sourceText.value.trim();
-        if (!text) {
-            alert('Please enter text in step 1 first.');
-            return;
-        }
-
-        const settings = getSettings();
-        const finalPrompt = generateFinalPrompt(text, settings);
-
-        navigator.clipboard.writeText(finalPrompt).then(() => {
-            alert(`Prompt copied! Paste it in your AI chat.`);
-        }).catch(err => {
-            console.error('Clipboard error:', err);
-            alert('Could not copy to clipboard.');
-        });
+        if (!text) return alert('Enter text first.');
+        const finalPrompt = generateFinalPrompt(text, getSettings());
+        localStorage.setItem('mrquizzer_last_prompt', finalPrompt); // Save full prompt
+        navigator.clipboard.writeText(finalPrompt).then(() => alert('Prompt copied!'));
     };
 
     window.openPrompt = (selected_ai) => {
         const text = sourceText.value.trim();
-        if (!text) {
-            alert('Please enter text in step 1 first.');
-            return;
-        }
-
-        const settings = getSettings();
-        const finalPrompt = generateFinalPrompt(text, settings);
-
-        let url = null;
-        if (selected_ai === 'chatgpt') {
-            url = 'https://chatgpt.com/?q=' + encodeURIComponent(finalPrompt);
-        } else if (selected_ai === 'perplexity') {
-            url = 'https://www.perplexity.ai/?q=' + encodeURIComponent(finalPrompt);
-        } else {
-            alert('Unknown AI, use Copy button instead.');
-            return;
-        }
-
+        if (!text) return alert('Enter text first.');
+        const finalPrompt = generateFinalPrompt(text, getSettings());
+        localStorage.setItem('mrquizzer_last_prompt', finalPrompt); // Save full prompt
+        const url = selected_ai === 'chatgpt'
+            ? 'https://chatgpt.com/?q=' + encodeURIComponent(finalPrompt)
+            : 'https://www.perplexity.ai/?q=' + encodeURIComponent(finalPrompt);
         window.open(url, '_blank');
     };
 
@@ -275,7 +226,7 @@ Questions should be in selected language, JSON strucutre MUST BE in english, do 
     jsonInput.addEventListener('input', () => {
         const val = jsonInput.value.trim();
         if (!val) {
-            setStatus('Waiting for JSON...', '');
+            setStatus('Waiting for Quiz Data...', '');
             btnStart.disabled = true;
             btnStart.classList.add('disabled');
             return;
@@ -283,21 +234,47 @@ Questions should be in selected language, JSON strucutre MUST BE in english, do 
 
         try {
             let cleanVal = val;
-            const jsonMatch = val.match(/\{[\s\S]*\}/);
-            if (jsonMatch) cleanVal = jsonMatch[0];
+
+            // 1. Intentar decodificar como Base64 completo (compatibilidad o si el AI falla)
+            try {
+                let cleaned = val.replace(/```[a-z]*\n?/g, '').replace(/```/g, '').trim();
+                cleaned = cleaned.replace(/^"+|"+$/g, '').replace(/\s/g, ''); // Quitar espacios
+
+                if (cleaned.length >= 4 && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+                    const binary = atob(cleaned);
+                    const bytes = new Uint8Array(binary.length);
+                    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+                    try {
+                        cleanVal = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+                    } catch (e) {
+                        cleanVal = new TextDecoder('iso-8859-1').decode(bytes);
+                    }
+                }
+            } catch (e) {
+                // 2. Fallback: buscar cualquier bloque JSON { ... }
+                const jsonMatch = val.match(/\{[\s\S]*\}/);
+                if (jsonMatch) cleanVal = jsonMatch[0];
+            }
 
             const parsed = JSON.parse(cleanVal);
-
             if (parsed && parsed.questions && Array.isArray(parsed.questions)) {
-                setStatus(`✅ Valid JSON. ${parsed.questions.length} questions detected.`, 'status-success');
+                // Incluir todo el contexto en el objeto guardado
+                const fullData = {
+                    metadata: getSettings(),
+                    questions: parsed.questions,
+                    source_context: sourceText?.value || localStorage.getItem('mrquizzer_source_context') || "",
+                    last_prompt: localStorage.getItem('mrquizzer_last_prompt') || ""
+                };
+                setStatus(`✅ Valid. ${parsed.questions.length} questions found.`, 'status-success');
                 btnStart.disabled = false;
                 btnStart.classList.remove('disabled');
-                sessionStorage.setItem('mrquizzer_data', JSON.stringify(parsed));
+                sessionStorage.setItem('mrquizzer_data', JSON.stringify(fullData));
             } else {
                 throw new Error('Missing "questions" array.');
             }
         } catch (e) {
-            setStatus('❌ Invalid JSON: ' + e.message, 'status-error');
+            setStatus('❌ Error: ' + e.message, 'status-error');
             btnStart.disabled = true;
             btnStart.classList.add('disabled');
         }
@@ -309,36 +286,33 @@ Questions should be in selected language, JSON strucutre MUST BE in english, do 
         jsonStatus.className = 'status-msg ' + (className || '');
     }
 
-    // --- 5. START QUIZ ---
     btnStart.addEventListener('click', () => {
+        const source = sourceText?.value || '';
+        // Si hay texto en el area de origen, guardarlo para regenerar como fallback
+        if (source) localStorage.setItem('mrquizzer_source_context', source);
+
+        Object.keys(localStorage).forEach(key => {
+            if (key.startsWith('mq_')) localStorage.removeItem(key);
+        });
         window.location.href = 'play.html';
     });
 
     document.getElementById('btn-reset').addEventListener('click', () => {
-        if (confirm('Clear everything and start over?')) {
-            localStorage.removeItem('mrquizzer_cache');
-            localStorage.removeItem('mrquizzer_tos_accepted'); // Borra también el estado de TOS
-            sessionStorage.removeItem('mrquizzer_data');
+        if (confirm('Clear everything?')) {
+            localStorage.clear();
+            sessionStorage.clear();
             location.reload();
         }
     });
 
-    // --- UTILITIES ---
     function showLoading(show, text) {
-        if (!loadingOverlay || !loadingText) return;
-        if (show) {
-            loadingText.textContent = text || '';
-            loadingOverlay.classList.remove('hidden');
-        } else {
-            loadingOverlay.classList.add('hidden');
-        }
+        if (!loadingOverlay) return;
+        loadingText.textContent = text || '';
+        show ? loadingOverlay.classList.remove('hidden') : loadingOverlay.classList.add('hidden');
     }
 
     function saveCache() {
-        const data = {
-            text: sourceText?.value || '',
-        };
-        localStorage.setItem('mrquizzer_cache', JSON.stringify(data));
+        localStorage.setItem('mrquizzer_cache', JSON.stringify({ text: sourceText?.value || '' }));
     }
 
     function loadCachedSettings() {
@@ -347,15 +321,7 @@ Questions should be in selected language, JSON strucutre MUST BE in english, do 
             try {
                 const data = JSON.parse(cached);
                 if (data.text && sourceText) sourceText.value = data.text;
-            } catch (e) {
-                console.warn('Cache parse error', e);
-            }
+            } catch (e) { }
         }
     }
-
-    window.onbeforeunload = function() {
-        if ((sourceText && sourceText.value.length > 50) || (jsonInput && jsonInput.value.length > 50)) {
-            return "You have unsaved changes.";
-        }
-    };
 });
