@@ -134,8 +134,16 @@
                 }
 
                 try {
-                    // Decode Base64
-                    const decodedJson = decodeURIComponent(escape(atob(encodedData)));
+                    // Decode Base64 safely handling UTF-8 (e.g. ñ, accents)
+                    const binary = atob(encodedData);
+                    const bytes = new Uint8Array(binary.length);
+                    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                    let decodedJson = "";
+                    try {
+                        decodedJson = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+                    } catch (e) {
+                        decodedJson = new TextDecoder('iso-8859-1').decode(bytes);
+                    }
                     const quizData = JSON.parse(decodedJson);
 
                     // Validation

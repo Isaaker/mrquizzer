@@ -160,56 +160,48 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function generateFinalPrompt(text, settings) {
-    const promptJson = JSON.stringify({ text, settings });
-    return `
-Prompt for Expert Quiz Generation:
-"You are a professional pedagogical expert specialized in creating high-quality, challenging, and educational quizzes. 
-Your goal is to transform the provided content into a structured quiz that tests deep understanding, not just surface knowledge.
+        return `
+Create a quiz based on this content:
+"${text}"
 
-INPUT DATA (Content and User Preferences):
-${promptJson}
+RULES:
+1. Number of questions: ${settings.number_of_questions}
+2. Difficulty: ${settings.difficulty}
+3. Types: ${settings.question_types.join(', ')}
+4. Language: ${settings.language || 'en'}
+5. Include Explanations: ${settings.include_explanations ? 'Yes' : 'No'}
+6. Tricky Questions: ${settings.tricky_questions ? 'Yes' : 'No'}
+7. Allow AI's own knowledge: ${settings.allow_ai_own_content ? 'Yes' : 'STRICTLY restrict to the provided text'}
+8. FORMAT (CRITICAL): 
+   - Return a JSON object with a single "questions" array.
+   - For "correct_answers" AND "explanation", you MUST use Base64 encoding.
+   - ALL other fields (question, options) must be PLAIN TEXT.
+   - Do not include explanations if explanations are not required in the rules, just ommit the explanation part from the JSON.
 
-STRICT GENERATION RULES:
-1. QUANTITY: Generate EXACTLY ${settings.number_of_questions} questions.
-2. QUALITY: 
-   - Questions must be challenging and relevant to the most important parts of the text.
-   - For Multiple Choice (mcq): Create plausible distractors (incorrect answers) that require careful thought.
-   - For Fill in the Blanks (fill_blank): Ensure the omitted word is significant and clear from context.
-   - Difficulty must match: ${settings.difficulty}.
-3. FORMATS: Use ONLY these types: ${settings.question_types.join(', ')}.
-4. JSON SCHEMA:
-   Each question in the 'questions' array must have:
-   - "id": unique number.
-   - "type": "mcq" | "true_false" | "short_answer" | "fill_blank".
-   - "question": The question text.
-   - "options": Array of strings (ONLY for mcq and true_false).
-   - "correct_answers": 
-      - For mcq/true_false: A single number (the index of the correct option).
-      - For short_answer/fill_blank: An array of strings with acceptable correct versions.
-   - "explanation": A detailed explanation of why the answer is correct.
-
-FINAL OUTPUT STRUCTURE:
+EXAMPLE JSON STRUCTURE:
 {
-  "metadata": ${JSON.stringify(settings)},
   "questions": [
-    { "id": 1, "type": "...", "question": "...", "options": [...], "correct_answers": ..., "explanation": "..." },
-    ...
+    {
+      "id": 1,
+      "type": "mcq",
+      "question": "Plain text question?",
+      "options": ["A", "B", "C"],
+      "correct_answers": "MA==",
+      "explanation": "UGxhaW4gdGV4dCBleHBsYW5hdGlvbiBoZXJlLg=="
+    }
   ]
 }
 
-CRITICAL OUTPUT REQUIREMENT:
-- You MUST return ONLY the Base64 encoded string of the final JSON object.
-- DO NOT wrap the output in markdown code blocks.
-- DO NOT include any text before or after the Base64 string.
-- The result must be a SINGLE, continuous Base64 string.
+OUTPUT: Return ONLY the JSON. No markdown, no extra text.
 "`;
-}
-    
+    }
+
 
     window.copyPrompt = () => {
         const text = sourceText.value.trim();
         if (!text) return alert('Enter text first.');
         const finalPrompt = generateFinalPrompt(text, getSettings());
+        localStorage.setItem('mrquizzer_last_prompt', finalPrompt); // Save full prompt
         navigator.clipboard.writeText(finalPrompt).then(() => alert('Prompt copied!'));
     };
 
@@ -217,7 +209,8 @@ CRITICAL OUTPUT REQUIREMENT:
         const text = sourceText.value.trim();
         if (!text) return alert('Enter text first.');
         const finalPrompt = generateFinalPrompt(text, getSettings());
-        const url = selected_ai === 'chatgpt' 
+        localStorage.setItem('mrquizzer_last_prompt', finalPrompt); // Save full prompt
+        const url = selected_ai === 'chatgpt'
             ? 'https://chatgpt.com/?q=' + encodeURIComponent(finalPrompt)
             : 'https://www.perplexity.ai/?q=' + encodeURIComponent(finalPrompt);
         window.open(url, '_blank');
@@ -233,7 +226,7 @@ CRITICAL OUTPUT REQUIREMENT:
     jsonInput.addEventListener('input', () => {
         const val = jsonInput.value.trim();
         if (!val) {
-            setStatus('Waiting for Base64...', '');
+            setStatus('Waiting for Quiz Data...', '');
             btnStart.disabled = true;
             btnStart.classList.add('disabled');
             return;
@@ -241,37 +234,47 @@ CRITICAL OUTPUT REQUIREMENT:
 
         try {
             let cleanVal = val;
-            if (!val.startsWith('{')) {
-                try {
-                    // Limpiar posibles bloques de markdown del AI, comillas y espacios
-                    let base64Match = val.replace(/```[a-z]*\n?/g, '').replace(/```/g, '').trim();
-                    base64Match = base64Match.replace(/^"+|"+$/g, ''); // Quitar comillas
-                    base64Match = base64Match.replace(/[^A-Za-z0-9+/=]/g, ''); // Filtrar caracteres no base64
-                    
+
+            // 1. Intentar decodificar como Base64 completo (compatibilidad o si el AI falla)
+            try {
+                let cleaned = val.replace(/```[a-z]*\n?/g, '').replace(/```/g, '').trim();
+                cleaned = cleaned.replace(/^"+|"+$/g, '').replace(/\s/g, ''); // Quitar espacios
+
+                if (cleaned.length >= 4 && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+                    const binary = atob(cleaned);
+                    const bytes = new Uint8Array(binary.length);
+                    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
                     try {
-                        const binary = atob(base64Match);
-                        const bytes = new Uint8Array(binary.length);
-                        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-                        cleanVal = new TextDecoder().decode(bytes);
-                    } catch (e2) {
-                        cleanVal = atob(base64Match); // Fallback
+                        cleanVal = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+                    } catch (e) {
+                        cleanVal = new TextDecoder('iso-8859-1').decode(bytes);
                     }
-                } catch (e) {
-                    const jsonMatch = val.match(/\{[\s\S]*\}/);
-                    if (jsonMatch) cleanVal = jsonMatch[0];
                 }
+            } catch (e) {
+                // 2. Fallback: buscar cualquier bloque JSON { ... }
+                const jsonMatch = val.match(/\{[\s\S]*\}/);
+                if (jsonMatch) cleanVal = jsonMatch[0];
             }
+
             const parsed = JSON.parse(cleanVal);
             if (parsed && parsed.questions && Array.isArray(parsed.questions)) {
-                setStatus(`✅ Valid. ${parsed.questions.length} questions.`, 'status-success');
+                // Incluir todo el contexto en el objeto guardado
+                const fullData = {
+                    metadata: getSettings(),
+                    questions: parsed.questions,
+                    source_context: sourceText?.value || localStorage.getItem('mrquizzer_source_context') || "",
+                    last_prompt: localStorage.getItem('mrquizzer_last_prompt') || ""
+                };
+                setStatus(`✅ Valid. ${parsed.questions.length} questions found.`, 'status-success');
                 btnStart.disabled = false;
                 btnStart.classList.remove('disabled');
-                sessionStorage.setItem('mrquizzer_data', JSON.stringify(parsed));
+                sessionStorage.setItem('mrquizzer_data', JSON.stringify(fullData));
             } else {
                 throw new Error('Missing "questions" array.');
             }
         } catch (e) {
-            setStatus('❌ Invalid: ' + e.message, 'status-error');
+            setStatus('❌ Error: ' + e.message, 'status-error');
             btnStart.disabled = true;
             btnStart.classList.add('disabled');
         }
@@ -284,6 +287,10 @@ CRITICAL OUTPUT REQUIREMENT:
     }
 
     btnStart.addEventListener('click', () => {
+        const source = sourceText?.value || '';
+        // Si hay texto en el area de origen, guardarlo para regenerar como fallback
+        if (source) localStorage.setItem('mrquizzer_source_context', source);
+
         Object.keys(localStorage).forEach(key => {
             if (key.startsWith('mq_')) localStorage.removeItem(key);
         });
@@ -314,7 +321,7 @@ CRITICAL OUTPUT REQUIREMENT:
             try {
                 const data = JSON.parse(cached);
                 if (data.text && sourceText) sourceText.value = data.text;
-            } catch(e) {}
+            } catch (e) { }
         }
     }
 });

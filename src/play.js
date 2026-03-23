@@ -4,7 +4,51 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!rawData) { window.location.href = 'test_settings.html'; return; }
 
     let quizData = JSON.parse(rawData);
-    const questions = quizData.questions || [];
+    const rawQuestions = quizData.questions || [];
+    
+    // Decoding helper for Hybrid System
+    function decodeB64(str) {
+        if (!str || typeof str !== 'string' || str.length < 2) return str;
+        
+        // Limpiar la cadena: quitar espacios que el AI a veces mete, y comillas
+        const cleaned = str.replace(/\s/g, '').replace(/^"+|"+$/g, '');
+        
+        // Solo intentar si parece Base64 (mínimo 4 chars y caracteres válidos)
+        if (cleaned.length < 4 || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) return str;
+
+        try {
+            const binary = atob(cleaned);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            
+            let decoded = "";
+            try {
+                // 1. Intentar UTF-8 (el estándar moderno)
+                decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch (e) {
+                // 2. Fallback a ISO-8859-1 (Latin-1) si UTF-8 falla
+                decoded = new TextDecoder('iso-8859-1').decode(bytes);
+            }
+            
+            // Si el resultado tiene muchos caracteres de control, probablemente no era B64 válido para nosotros
+            if (/[\x00-\x08\x0E-\x1F]/.test(decoded)) return str;
+
+            try {
+                return JSON.parse(decoded);
+            } catch (e) {
+                return decoded;
+            }
+        } catch (e) {
+            return str;
+        }
+    }
+
+    const questions = rawQuestions.map(q => ({
+        ...q,
+        correct_answers: decodeB64(q.correct_answers),
+        // explanation might be base64 encoded
+        explanation: decodeB64(q.explanation)
+    }));
     
     let currentIndex = parseInt(localStorage.getItem('mq_current_idx')) || 0;
     let score = parseInt(localStorage.getItem('mq_score')) || 0;
@@ -126,7 +170,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } else {
                 // User returned
-                if (!resultsScreen.classList.contains('hidden')) return; // Already finished
+                if (!resultsScreen || resultsScreen.classList.contains('hidden') === false) return; // Already finished
                 if (distractionModal && distractionCount > 0) {
                     distractionMsg.textContent = `During the test you already got distracted ${distractionCount} times.`;
                     distractionModal.style.display = 'flex';
@@ -319,7 +363,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 <span class="review-q">${i + 1}. ${q.question || q.text}</span>
                 <div class="review-ans">Your Answer: <span class="${ans.correct ? 'text-success' : 'text-danger'}">${userText}</span></div>
                 <div class="review-ans">Correct: <span class="text-success">${correctText}</span></div>
-                <button onclick="deepExplain(${i})" class="ai-btn" style="margin-top:10px; padding: 4px 8px; font-size:0.7rem;">🤖 Explain Question</button>
+                ${q.explanation ? `<div class="review-ans" style="margin-top:8px; padding:8px; background:#f0f7ff; border-radius:6px; font-size:0.85rem;"><strong>Note:</strong> ${q.explanation}</div>` : ''}
+                <button onclick="deepExplain(${i})" class="ai-btn" style="margin-top:10px; padding: 4px 8px; font-size:0.7rem;">🤖 Ask AI for more detail</button>
             `;
             reviewContainer.appendChild(item);
         });
@@ -401,10 +446,43 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.copyRegeneratePrompt = () => {
         const oldQs = questions.map(q => q.question || q.text);
-        const source = localStorage.getItem('mrquizzer_source') || "Previous text";
-        const prompt = `Generate NEW questions based on: "${source}". DO NOT repeat these: ${JSON.stringify(oldQs)}. Use same JSON schema.`;
+        const lastPrompt = quizData.last_prompt || localStorage.getItem('mrquizzer_last_prompt');
+        const s = quizData.metadata || {};
+        const source = quizData.source_context || localStorage.getItem('mrquizzer_source_context') || "previous content";
+
+        let prompt = "";
+        if (lastPrompt) {
+            prompt = `I want to continue the previous quiz but with NEW questions.
+Here is the ORIGINAL PROMPT I used for the context and rules:
+----------------
+${lastPrompt}
+----------------
+
+STRICT INSTRUCTIONS FOR THIS NEW REQUEST:
+1. Generate ${s.number_of_questions || 10} NEW questions.
+2. DO NOT repeat any of these questions from the previous set:
+${JSON.stringify(oldQs, null, 2)}
+3. Maintain the SAME difficulty and formatting rules (Base64 for correct_answers AND explanation).
+4. Return ONLY the JSON object.
+`.trim();
+        } else {
+            // Reconstructed fallback
+            prompt = `
+Create NEW questions based on this content: "${source}"
+RULES:
+1. Language: ${s.language || 'en'}
+2. Difficulty: ${s.difficulty || 'medium'}
+3. Types: ${(s.question_types || ['mcq']).join(', ')}
+4. Include Explanations: ${s.include_explanations ? 'Yes' : 'No'}
+5. Tricky Questions: ${s.tricky_questions ? 'Yes' : 'No'}
+6. Allow AI's own knowledge: ${s.allow_ai_own_content ? 'Yes' : 'STRICTLY restrict to the provided text'}
+7. Format: JSON with "questions" array. Base64 for "correct_answers" AND "explanation".
+4. DO NOT REPEAT: ${JSON.stringify(oldQs, null, 2)}
+`.trim();
+        }
+
         navigator.clipboard.writeText(prompt);
-        alert("Prompt copied!");
+        alert("Full context prompt copied!");
         return prompt;
     };
 
@@ -431,18 +509,19 @@ document.addEventListener('DOMContentLoaded', () => {
             let cleanVal = val;
             if (!val.startsWith('{')) {
                 try {
-                    // Limpiar posibles bloques de markdown del AI, comillas y espacios
-                    let base64Match = val.replace(/```[a-z]*\n?/g, '').replace(/```/g, '').trim();
-                    base64Match = base64Match.replace(/^"+|"+$/g, '');
-                    base64Match = base64Match.replace(/[^A-Za-z0-9+/=]/g, '');
+                    let cleaned = val.replace(/```[a-z]*\n?/g, '').replace(/```/g, '').trim();
+                    cleaned = cleaned.replace(/^"+|"+$/g, '').replace(/\s/g, ''); // Quitar espacios
                     
-                    try {
-                        const binary = atob(base64Match);
+                    if (cleaned.length >= 4 && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+                        const binary = atob(cleaned);
                         const bytes = new Uint8Array(binary.length);
                         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-                        cleanVal = new TextDecoder().decode(bytes);
-                    } catch (e2) {
-                        cleanVal = atob(base64Match);
+                        
+                        try {
+                            cleanVal = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+                        } catch (e) {
+                            cleanVal = new TextDecoder('iso-8859-1').decode(bytes);
+                        }
                     }
                 } catch (e) {
                     const jsonMatch = val.match(/\{[\s\S]*\}/);
@@ -452,13 +531,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const newData = JSON.parse(cleanVal);
             if (newData.questions && Array.isArray(newData.questions)) {
-                sessionStorage.setItem('mrquizzer_data', JSON.stringify(newData));
+                // Preservar contexto anterior si el nuevo JSON no lo trae
+                const fullData = {
+                    metadata: newData.metadata || quizData.metadata || {},
+                    questions: newData.questions,
+                    source_context: newData.source_context || quizData.source_context || "",
+                    last_prompt: newData.last_prompt || quizData.last_prompt || ""
+                };
+                sessionStorage.setItem('mrquizzer_data', JSON.stringify(fullData));
                 window.clearProgressAndReload();
             } else {
                 alert("Invalid JSON: Missing 'questions' array.");
             }
         } catch (e) { 
-            alert("Invalid Base64/JSON: " + e.message); 
+            alert("Invalid Quiz Data: " + e.message); 
         }
     });
 
