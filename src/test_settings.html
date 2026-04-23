@@ -241,7 +241,18 @@
                     <svg xmlns="http://www.w3.org/2000/svg" width="1.2em" height="1.2em" viewBox="0 0 24 24" style="vertical-align: middle; margin-right: 5px;"><title>perplexity</title><path fill="currentColor" d="M22.398 7.09h-2.31V.068l-7.51 6.354V.158h-1.156v6.196L4.49 0v7.09H1.602v10.397H4.49V24l6.933-6.36v6.201h1.155v-6.047l6.932 6.181v-6.488h2.888zm-3.466-4.531v4.53h-5.355zm-13.286.067l4.869 4.464h-4.87zM2.758 16.332V8.245h7.847L4.49 14.36v1.972zm2.888 5.04v-6.534l5.776-5.776v7.011zm12.708.025l-5.776-5.15V9.061l5.776 5.776zm2.889-5.065H19.51V14.36l-6.115-6.115h7.848z"/></svg>
                     Perplexity
                 </button>
+                <button class="ai-btn ai-btn-groq" onclick="openGroqConfig()">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="1.2em" height="1.2em" viewBox="0 0 24 24" style="vertical-align: middle; margin-right: 5px;">
+                        <circle cx="12" cy="12" r="10" fill="#0e56d0" />
+                        <path fill="#fff" d="M8.7 9.5h2.1v5.1h1.8V9.5h2.1V8H8.7z"/>
+                    </svg>
+                    Groq
+                </button>
                 <button class="ai-btn" onclick="copyPrompt()">📋 Copy Prompt</button>
+            </div>
+            <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-top:1rem;">
+                <button class="btn-small" id="btn-import-mrquizzer">📂 Import .mrquizzer</button>
+                <input type="file" id="mrquizzer-import" accept=".mrquizzer,application/json" style="display:none;">
             </div>
         </section>
 
@@ -265,6 +276,47 @@
             <p>&copy; Isaac Hernán (Isaaker) - <a href="https://github.com/Isaaker/mrquizzer" target="_blank">GitHub</a></p>
         </footer>
     </main>
+
+    <div id="groq-modal" class="modal-overlay hidden">
+        <article class="modal-container">
+            <header class="modal-container-header">
+                <span class="modal-container-title">🥽 Groq API Configuration</span>
+            </header>
+            <section class="modal-container-body rtf">
+                <p><strong>Get your key:</strong></p>
+                <ol>
+                    <li>Sign Up at <a href="https://console.groq.com/" target="_blank">https://console.groq.com/</a></li>
+                    <li>Get the API key at <a href="https://console.groq.com/keys" target="_blank">https://console.groq.com/keys</a></li>
+                    <li>Input the API key here.</li>
+                </ol>
+                <p class="groq-note">🛡️ La API key se procesa y almacena localmente y no abandona su navegador (excepto para autenticarse con la API).</p>
+                <label class="input-label">Groq API Key</label>
+                <input type="password" id="groq-api-key" class="input-text" placeholder="Enter Groq API key" autocomplete="off" />
+                <label class="input-label">Model</label>
+                <select id="groq-model" class="input-select">
+                    <option value="openai/gpt-oss-120b">openai/gpt-oss-120b</option>
+                    <option value="openai/gpt-oss-20b">openai/gpt-oss-20b</option>
+                    <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
+                    <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
+                    <option value="qwen/qwen3-32b">qwen/qwen3-32b</option>
+                </select>
+                <label class="checkbox-label"><input type="checkbox" id="groq-save-session"> Guardar clave durante la sesión</label>
+                <div class="usage-container">
+                    <div class="usage-header">
+                        <span>Usage</span>
+                        <span id="groq-usage-label">No verification yet</span>
+                    </div>
+                    <div class="usage-bar" id="groq-usage-bar"></div>
+                </div>
+                <div id="groq-status" class="status-msg">Use "Verify" to check your key and limits.</div>
+            </section>
+            <footer class="modal-container-footer">
+                <button class="button is-ghost" onclick="closeGroqConfig()">Close</button>
+                <button class="button is-primary" id="btn-verify-groq">Verify</button>
+                <button class="button is-primary" id="btn-groq-generate">Generate with Groq</button>
+            </footer>
+        </article>
+    </div>
 
     <script src="settings.js"></script>
 </body>

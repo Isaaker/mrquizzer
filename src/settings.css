@@ -258,6 +258,69 @@ input[type="checkbox"] { display: none; } /* Hide default checkbox inside toggle
     transition: 0.2s;
 }
 .ai-btn:hover { border-color: #333; background: #fafafa; transform: translateY(-2px); }
+.ai-btn.ai-btn-groq {
+    border-color: #0e56d0;
+    color: #0e56d0;
+}
+.ai-btn.ai-btn-groq:hover {
+    background: #eff4ff;
+}
+.groq-note {
+    margin: 1rem 0;
+    padding: 12px 14px;
+    background: #f3f7ff;
+    border-left: 4px solid #0e56d0;
+    color: #0f3259;
+    border-radius: 10px;
+    font-size: 0.95rem;
+}
+.input-label {
+    display: block;
+    margin: 1rem 0 0.4rem;
+    font-weight: 600;
+}
+.input-text,
+.input-select {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #ccc;
+    border-radius: 10px;
+    font-size: 1rem;
+    margin-bottom: 0.75rem;
+    background: #fff;
+}
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.95rem;
+    color: #333;
+    margin-bottom: 1rem;
+}
+.usage-container {
+    margin-top: 1rem;
+}
+.usage-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.95rem;
+    margin-bottom: 0.5rem;
+}
+.usage-bar {
+    width: 100%;
+    min-height: 12px;
+    border-radius: 999px;
+    background: #e5e7eb;
+    overflow: hidden;
+}
+.usage-bar::after {
+    content: '';
+    display: block;
+    width: 0%;
+    height: 100%;
+    background: linear-gradient(90deg, #0e56d0, #4f7fff);
+    transition: width 0.3s ease;
+}
 
 /* --- STEP 4: JSON INPUT --- */
 .code-area {
@@ -347,3 +410,8 @@ footer a { color: #333; text-decoration: none; }
 .button.is-ghost:hover { background: #eee; }
 .button.is-primary { background-color: #750550; color: #fff; }
 .button.is-primary:hover { background-color: #4a0433; }
+
+/* --- GROQ MODAL SPECIFIC --- */
+.modal-overlay.hidden {
+    display: none !important;
+}

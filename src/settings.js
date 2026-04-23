@@ -11,6 +11,339 @@ document.addEventListener('DOMContentLoaded', () => {
     const loadingOverlay = document.getElementById('loading-overlay');
     const loadingText = document.getElementById('loading-text');
 
+    const groqModal = document.getElementById('groq-modal');
+    const groqApiKeyInput = document.getElementById('groq-api-key');
+    const groqModelSelect = document.getElementById('groq-model');
+    const groqSaveSession = document.getElementById('groq-save-session');
+    const groqStatus = document.getElementById('groq-status');
+    const groqUsageBar = document.getElementById('groq-usage-bar');
+    const groqUsageLabel = document.getElementById('groq-usage-label');
+    const btnVerifyGroq = document.getElementById('btn-verify-groq');
+    const btnGroqGenerate = document.getElementById('btn-groq-generate');
+    const btnImportMrQuizzer = document.getElementById('btn-import-mrquizzer');
+    const mrquizzerImportFile = document.getElementById('mrquizzer-import');
+
+    let groqKeyValue = null;
+
+    function getGroqKey() {
+        return groqKeyValue || sessionStorage.getItem('mrquizzer_groq_api_key') || '';
+    }
+
+    function saveGroqKey(key) {
+        groqKeyValue = key;
+        const shouldSave = groqSaveSession?.checked === true;
+        if (shouldSave) {
+            sessionStorage.setItem('mrquizzer_groq_api_key', key);
+        } else {
+            sessionStorage.removeItem('mrquizzer_groq_api_key');
+        }
+        if (groqSaveSession) {
+            localStorage.setItem('mrquizzer_groq_save_session', shouldSave ? 'true' : 'false');
+        }
+    }
+
+    function setGroqStatus(message, className) {
+        if (!groqStatus) return;
+        groqStatus.textContent = message;
+        groqStatus.className = 'status-msg ' + (className || '');
+    }
+
+    function updateGroqUsageBar(used, total) {
+        if (!groqUsageBar || !groqUsageLabel) return;
+        const percent = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+        groqUsageBar.style.setProperty('--usage-width', percent + '%');
+        groqUsageBar.style.background = '#e5e7eb';
+        groqUsageBar.innerHTML = `<div class="usage-fill" style="width:${percent}%; background: linear-gradient(90deg, #0e56d0, #4f7fff); height:100%; border-radius:999px;"></div>`;
+        groqUsageLabel.textContent = total > 0 ? `${percent}% of request limit used` : 'No usage data';
+    }
+
+    function openGroqConfig() {
+        if (!groqModal) return;
+        groqModal.classList.remove('hidden');
+        loadGroqSettings();
+    }
+
+    function closeGroqConfig() {
+        if (!groqModal) return;
+        groqModal.classList.add('hidden');
+    }
+
+    function tryDecodeBase64(value) {
+        if (typeof value !== 'string') return value;
+        const cleaned = value.replace(/\s/g, '').replace(/^"+|"+$/g, '');
+        if (cleaned.length < 4 || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) return value;
+        try {
+            const decodedBinary = atob(cleaned);
+            const bytes = new Uint8Array(decodedBinary.length);
+            for (let i = 0; i < decodedBinary.length; i++) bytes[i] = decodedBinary.charCodeAt(i);
+            let decoded = '';
+            try {
+                decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch (err) {
+                decoded = new TextDecoder('iso-8859-1').decode(bytes);
+            }
+            if (/([\x00-\x08]|[\x0E-\x1F])/.test(decoded)) return value;
+            try {
+                return JSON.parse(decoded);
+            } catch (err) {
+                return decoded;
+            }
+        } catch (err) {
+            return value;
+        }
+    }
+
+    function normalizeQuestionValue(answer) {
+        if (Array.isArray(answer)) return answer;
+        if (typeof answer === 'number') return [answer];
+        if (typeof answer !== 'string') return answer;
+        const decoded = tryDecodeBase64(answer);
+        if (Array.isArray(decoded)) return decoded;
+        if (typeof decoded === 'string') {
+            const trimmed = decoded.trim();
+            if (/^\[.*\]$/.test(trimmed) || /^\{.*\}$/.test(trimmed)) {
+                try {
+                    return JSON.parse(trimmed);
+                } catch (e) {
+                    // fallback to string parsing
+                }
+            }
+            return trimmed.split(',').map(part => {
+                const num = Number(part.trim());
+                return Number.isNaN(num) ? part.trim() : num;
+            }).filter(v => v !== '');
+        }
+        return decoded;
+    }
+
+    function restoreSettingsFromMetadata(metadata) {
+        if (!metadata) return;
+        const fields = [
+            ['set-language', 'language'],
+            ['set-difficulty', 'difficulty'],
+            ['set-questions', 'number_of_questions'],
+            ['set-timer-mode', 'timer_mode'],
+            ['set-countdown-limit', 'countdown_limit'],
+            ['set-tricky', 'tricky_questions'],
+            ['set-attach-docs', 'attach_additional_documents'],
+            ['set-allow-own', 'allow_ai_own_content']
+        ];
+        fields.forEach(([id, key]) => {
+            const el = document.getElementById(id);
+            if (!el || typeof metadata[key] === 'undefined') return;
+            if (el.tagName === 'SELECT') el.value = metadata[key];
+            if (el.tagName === 'INPUT' && el.type === 'checkbox') el.checked = metadata[key] === true || metadata[key] === 'Yes';
+        });
+        if (Array.isArray(metadata.question_types)) {
+            document.querySelectorAll('.checkbox-group input').forEach(cb => {
+                cb.checked = metadata.question_types.includes(cb.value);
+            });
+        }
+    }
+
+    async function verifyGroqKey() {
+        const apiKey = groqApiKeyInput?.value.trim() || getGroqKey();
+        if (!apiKey) return setGroqStatus('Enter a valid Groq API key first.', 'status-error');
+        setGroqStatus('Verifying Groq key...', '');
+        try {
+            const response = await fetch('https://api.groq.com/openai/v1/models', {
+                headers: {
+                    'Authorization': 'Bearer ' + apiKey,
+                    'Content-Type': 'application/json'
+                }
+            });
+            if (!response.ok) {
+                const errText = await response.text();
+                throw new Error(response.status + ' ' + errText);
+            }
+            const data = await response.json();
+            const total = Number(response.headers.get('x-ratelimit-limit-requests') || 0);
+            const remain = Number(response.headers.get('x-ratelimit-remaining-requests') || 0);
+            const used = total > 0 ? total - remain : 0;
+            const model = groqModelSelect?.value || 'unknown';
+            updateGroqUsageBar(used, total);
+            setGroqStatus(`Valid key. Model ${model} is available.`, 'status-success');
+            saveGroqKey(apiKey);
+            if (groqApiKeyInput) groqApiKeyInput.value = apiKey;
+        } catch (e) {
+            setGroqStatus('Verification failed: ' + e.message, 'status-error');
+            updateGroqUsageBar(0, 0);
+        }
+    }
+
+    function loadGroqSettings() {
+        const savedModel = localStorage.getItem('mrquizzer_groq_model');
+        const saveSession = localStorage.getItem('mrquizzer_groq_save_session') === 'true';
+        if (groqModelSelect && savedModel) groqModelSelect.value = savedModel;
+        if (groqSaveSession) groqSaveSession.checked = saveSession;
+        const key = sessionStorage.getItem('mrquizzer_groq_api_key');
+        if (key && groqApiKeyInput) groqApiKeyInput.value = key;
+    }
+
+    function buildGroqPrompt(text, settings) {
+        return `Create a quiz using the following content and rules. Return ONLY valid JSON with a top-level object containing a single array "questions". Do not add any markdown, explanation, or extra text.
+
+Content:
+${text}
+
+Rules:
+1. Number of questions: ${settings.number_of_questions}
+2. Difficulty: ${settings.difficulty}
+3. Language: ${settings.language || 'en'}
+4. Question types: ${settings.question_types.join(', ')}
+5. Include explanations: ${settings.include_explanations ? 'Yes' : 'No'}
+6. Tricky questions: ${settings.tricky_questions ? 'Yes' : 'No'}
+7. Attach additional documents: ${settings.attach_additional_documents ? 'Yes' : 'No'}
+8. Allow AI own content: ${settings.allow_ai_own_content ? 'Yes' : 'STRICTLY restrict to the provided text'}
+9. Output format:
+   - "questions" must be an array of objects.
+   - Each object must include "question" and optionally "options".
+   - "correct_answers" must be an array of numeric indexes when options are present, or plain text when not.
+   - "explanation" must be plain text, not Base64 encoded.
+   - Do not encode any field in Base64.
+
+Example:
+{
+  "questions": [
+    {
+      "id": 1,
+      "type": "mcq",
+      "question": "Plain text question?",
+      "options": ["A", "B", "C"],
+      "correct_answers": [0],
+      "explanation": "Plain text explanation here."
+    }
+  ]
+}
+
+Return valid JSON and nothing else.`;
+    }
+
+    async function generateWithGroq() {
+        const text = sourceText.value.trim();
+        if (!text) return alert('Enter text first.');
+        const apiKey = groqApiKeyInput?.value.trim() || getGroqKey();
+        if (!apiKey) return alert('Enter your Groq API key in the configuration popup.');
+        const model = groqModelSelect?.value || 'openai/gpt-oss-120b';
+        const finalPrompt = buildGroqPrompt(text, getSettings());
+        setGroqStatus('Generating quiz with Groq...', '');
+        try {
+            const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': 'Bearer ' + apiKey
+                },
+                body: JSON.stringify({
+                    model,
+                    messages: [
+                        {
+                            role: 'system',
+                            content: 'You are a helpful assistant that generates quiz questions in JSON format. Return ONLY valid JSON, no markdown, no extra text.'
+                        },
+                        {
+                            role: 'user',
+                            content: finalPrompt
+                        }
+                    ],
+                    max_completion_tokens: 2000,
+                    temperature: 0.3,
+                    top_p: 1,
+                    service_tier: 'on_demand',
+                    response_format: { type: 'json_object' }
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || data.error) {
+                throw new Error(data.error?.message || response.statusText || 'API response error');
+            }
+            saveGroqKey(apiKey);
+            const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : '';
+            if (!content) {
+                throw new Error('No valid response content returned by Groq.');
+            }
+            jsonInput.value = content;
+            jsonInput.dispatchEvent(new Event('input'));
+            setGroqStatus('Groq returned a quiz successfully. Review the JSON below.', 'status-success');
+            if (mrquizzerImportFile) mrquizzerImportFile.value = '';
+        } catch (err) {
+            setGroqStatus('Groq generation failed: ' + err.message, 'status-error');
+        }
+    }
+
+    function importMrQuizzerFile(event) {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                const content = reader.result;
+                const parsed = JSON.parse(content);
+                if (!parsed || !Array.isArray(parsed.questions)) {
+                    throw new Error('Invalid MrQuizzer file: missing questions array.');
+                }
+                if (parsed.source_context && sourceText) {
+                    sourceText.value = parsed.source_context;
+                }
+                if (parsed.metadata) {
+                    restoreSettingsFromMetadata(parsed.metadata);
+                }
+                const fullData = {
+                    metadata: parsed.metadata || getSettings(),
+                    questions: parsed.questions.map(q => ({
+                        ...q,
+                        correct_answers: normalizeQuestionValue(q.correct_answers),
+                        explanation: tryDecodeBase64(q.explanation)
+                    })),
+                    source_context: parsed.source_context || sourceText.value || '',
+                    last_prompt: parsed.last_prompt || ''
+                };
+                sessionStorage.setItem('mrquizzer_data', JSON.stringify(fullData));
+                jsonInput.value = JSON.stringify({ questions: fullData.questions }, null, 2);
+                jsonInput.dispatchEvent(new Event('input'));
+                saveCache();
+                alert('MrQuizzer file imported successfully.');
+            } catch (error) {
+                alert('Error importing MrQuizzer file: ' + error.message);
+            } finally {
+                if (mrquizzerImportFile) mrquizzerImportFile.value = '';
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    function saveCache() {
+        localStorage.setItem('mrquizzer_cache', JSON.stringify({
+            text: sourceText?.value || '',
+            groq_model: groqModelSelect?.value || 'openai/gpt-oss-120b',
+            groq_save_session: groqSaveSession?.checked ? 'true' : 'false'
+        }));
+    }
+
+    function loadCachedSettings() {
+        const cached = localStorage.getItem('mrquizzer_cache');
+        if (cached) {
+            try {
+                const data = JSON.parse(cached);
+                if (data.text && sourceText) sourceText.value = data.text;
+                if (data.groq_model && groqModelSelect) groqModelSelect.value = data.groq_model;
+                if (groqSaveSession) groqSaveSession.checked = data.groq_save_session === 'true';
+            } catch (e) { }
+        }
+        loadGroqSettings();
+    }
+
+    if (btnVerifyGroq) btnVerifyGroq.addEventListener('click', verifyGroqKey);
+    if (btnGroqGenerate) btnGroqGenerate.addEventListener('click', generateWithGroq);
+    if (btnImportMrQuizzer) btnImportMrQuizzer.addEventListener('click', () => mrquizzerImportFile?.click());
+    if (mrquizzerImportFile) mrquizzerImportFile.addEventListener('change', importMrQuizzerFile);
+
+    window.addEventListener('beforeunload', () => {
+        if (groqSaveSession && groqSaveSession.checked !== true) {
+            sessionStorage.removeItem('mrquizzer_groq_api_key');
+        }
+    });
+
     // --- 1. MODAL & TOS CACHE LOGIC ---
     const checkTOSStatus = () => {
         const tosAccepted = localStorage.getItem('mrquizzer_tos_accepted');
@@ -311,17 +644,7 @@ OUTPUT: Return ONLY the JSON. No markdown, no extra text.
         show ? loadingOverlay.classList.remove('hidden') : loadingOverlay.classList.add('hidden');
     }
 
-    function saveCache() {
-        localStorage.setItem('mrquizzer_cache', JSON.stringify({ text: sourceText?.value || '' }));
-    }
-
-    function loadCachedSettings() {
-        const cached = localStorage.getItem('mrquizzer_cache');
-        if (cached) {
-            try {
-                const data = JSON.parse(cached);
-                if (data.text && sourceText) sourceText.value = data.text;
-            } catch (e) { }
-        }
-    }
+    // Export functions to window so HTML onclick handlers can call them
+    window.openGroqConfig = openGroqConfig;
+    window.closeGroqConfig = closeGroqConfig;
 });

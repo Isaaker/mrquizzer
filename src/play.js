@@ -436,6 +436,20 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    window.downloadMrQuizzer = () => {
+        const data = sessionStorage.getItem('mrquizzer_data');
+        if (!data) return alert('No quiz data available for export.');
+        const blob = new Blob([data], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `mrquizzer_test_${new Date().toISOString().slice(0,10)}.mrquizzer`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    };
+
     window.copyTestLink = () => {
         const encodedData = btoa(unescape(encodeURIComponent(sessionStorage.getItem('mrquizzer_data'))));
         navigator.clipboard.writeText(`https://mrquizzer.piscinadeentropia.es/share.html?test=${encodedData}`);
