@@ -543,11 +543,18 @@ OUTPUT: Return ONLY the JSON. No markdown, no extra text.
         if (!text) return alert('Enter text first.');
         const finalPrompt = generateFinalPrompt(text, getSettings());
         localStorage.setItem('mrquizzer_last_prompt', finalPrompt); // Save full prompt
-        const url = selected_ai === 'chatgpt'
-            ? 'https://chatgpt.com/?q=' + encodeURIComponent(finalPrompt)
-            : 'https://www.perplexity.ai/?q=' + encodeURIComponent(finalPrompt);
+
+        const urls = {
+            chatgpt: 'https://chatgpt.com/?q=',
+            perplexity: 'https://www.perplexity.ai/?q=',
+            duck: 'https://duck.ai/chat?ia=chat&origin=funnel_home_website&t=h_&kp=1&duckai=1&home=1&prompt=1&chip-select=chat&q='
+        };
+
+        const base = urls[selected_ai] || urls.chatgpt;
+        const url = base + encodeURIComponent(finalPrompt);
         window.open(url, '_blank');
     };
+
 
     function getCheckedTypes() {
         const checked = [];
